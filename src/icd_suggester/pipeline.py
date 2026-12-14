@@ -60,8 +60,11 @@ def _squash(s: str) -> str:
     return re.sub(r"\s+", " ", s.lower()).strip()
 
 
+
 def evidence_in_note(evidence: str, note: str) -> bool:
-    return bool(evidence) and _squash(evidence) in _squash(note)
+    """Models sometimes wrap the quote in quotation marks or add a full stop. Strip those first."""
+    ev = str(evidence or "").strip().strip("\"'“”‘’").strip().rstrip(".")
+    return bool(ev) and _squash(ev) in _squash(note)
 
 
 # ---- the coder -----------------------------------------------------------------
