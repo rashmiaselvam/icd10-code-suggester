@@ -23,13 +23,17 @@ import streamlit as st
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT))
 
 from icd_suggester.baseline import rule_based_coder  # noqa: E402
 from icd_suggester.codebook import load_codebook  # noqa: E402
 from icd_suggester.guideline_rules import apply_guideline_rules  # noqa: E402
+from icd_suggester.pipeline import check_code  # noqa: E402
 from icd_suggester.retrieval import BM25Retriever  # noqa: E402
+from ui_helpers import DEVELOPMENT, HEADLINE, HELD_OUT, highlight_note, legend_html  # noqa: E402
 
 MAX_CHARS = 1500
+GITHUB = "https://github.com/rashmiaselvam/icd10-code-suggester"
 EXAMPLES = {
     "Headline: negation, history, family, rule-out":
         "58M c/o chest pain. Denies SOB. H/o MI 2019. FHx DM. R/o pneumonia.",
@@ -114,6 +118,112 @@ def is_cached(suggester, note: str) -> bool:
     return suggester.llm._cache_path(EXTRACT_PROMPT.format(note=note)).exists()
 
 
+def llm_only_table(raw_codes: list[str]) -> pd.DataFrame:
+    rows = []
+    for c in raw_codes:
+        problem = check_code(c)
+        rows.append({
+            "code": c,
+            "description": codebook[c].description if c in codebook else "-",
+            "check": "✅ real, billable" if problem is None else f"❌ {problem}",
+        })
+    return pd.DataFrame(rows)
+
+
+def suggest_flow(note: str, compare: bool):
+    """Everything that happens after the button click. Uses return, not st.stop(), so the other tabs still render."""
+    note = note.strip()
+
+    # ---------- rules-only mode (no key) ----------
+    if suggester is None:
+        out = rule_based_coder(note, bm25)
+        codes, _ = apply_guideline_rules(out["codes"])
+        st.markdown("**How the rules read your note**")
+        st.markdown(legend_html(), unsafe_allow_html=True)
+        st.markdown(highlight_note(note, [{"text": m.text, "status": m.status} for m in out["mentions"]]),
+                    unsafe_allow_html=True)
+        st.subheader("Suggested codes (rules + search baseline)")
+        st.dataframe(pd.DataFrame([{"code": c, "description": codebook[c].description} for c in codes]),
+                     hide_index=True, width="stretch")
+        return
+
+    # ---------- RAG mode: check the caps first ----------
+    free = is_cached(suggester, note)
+    if not free:
+        if st.session_state.session_count >= SESSION_LIMIT:
+            st.error(f"Session limit reached ({SESSION_LIMIT} new notes). The examples still work.")
+            return
+        if quota_left() <= 0:
+            st.error("Today's demo limit is used up. Try the examples (they're free), or come back tomorrow.")
+            return
+
+    with st.spinner("Reading the note, searching the codebook, choosing codes..."):
+        try:
+            out = suggester.rag(note)
+            raw_only = suggester.llm_only(note)["codes"] if compare else None
+        except Exception as e:
+            st.error(f"The model call failed ({type(e).__name__}). Please try again in a minute.")
+            return
+    if not free:
+        spend_one()
+        st.session_state.session_count += 1
+
+    # 1. the highlighted note
+    st.markdown("**How the AI read your note** (hover a highlight for details)")
+    st.markdown(legend_html(), unsafe_allow_html=True)
+    st.markdown(highlight_note(note, out["mentions"]), unsafe_allow_html=True)
+
+    # 2. the codes
+    def show_rag():
+        if out["suggestions"]:
+            df = pd.DataFrame(out["suggestions"])
+            df["flags"] = df["flags"].apply(lambda f: "; ".join(f))
+            st.dataframe(df[["code", "description", "evidence", "confidence", "rationale", "flags"]],
+                         hide_index=True, width="stretch")
+            st.download_button("Download as CSV", df.to_csv(index=False), "suggested_codes.csv", "text/csv")
+        else:
+            st.info("No codable conditions found.")
+
+    if compare:
+        left, right = st.columns(2)
+        with left:
+            st.subheader("RAG (ours)")
+            st.caption("Codes chosen only from search results, then checked by guardrails.")
+            show_rag()
+        with right:
+            st.subheader("LLM only")
+            st.caption("Same model, no codebook, no guardrails. Every code checked against the official codebook.")
+            if raw_only:
+                st.dataframe(llm_only_table(raw_only), hide_index=True, width="stretch")
+                bad = sum(check_code(c) is not None for c in raw_only)
+                if bad:
+                    st.error(f"{bad} of {len(raw_only)} codes would be rejected: not real or not billable.")
+                else:
+                    st.success("All codes are real and billable this time. Compare the choices with RAG.")
+            else:
+                st.info("No codes returned.")
+    else:
+        st.subheader("Suggested codes")
+        show_rag()
+
+    # 3. the reasoning trail
+    with st.expander("How it decided", expanded=False):
+        st.markdown("**1. What the LLM read in the note.** Only *current*, *history* and *family* items get coded.")
+        st.dataframe(pd.DataFrame(out["mentions"]), hide_index=True, width="stretch")
+        st.markdown(f"**2. Search** put **{len(out['candidates'])}** real, billable candidate codes on the table.")
+        st.markdown("**3. Guardrails** (real code? billable? from the candidates?)")
+        if out["rejected"]:
+            st.dataframe(pd.DataFrame(out["rejected"])[["code", "reason"]], hide_index=True)
+        else:
+            st.write("Nothing rejected: every pick passed.")
+        st.markdown("**4. Guideline rules** (e.g. hypertension + CKD → I12.x)")
+        if out.get("rule_changes"):
+            for ch in out["rule_changes"]:
+                st.write(f"Removed {ch['removed']} → added {ch['added'] or '-'}: {ch['reason']}")
+        else:
+            st.write("No changes needed.")
+
+
 # ---- page ------------------------------------------------------------------------
 st.set_page_config(page_title="ICD-10-CM Code Suggester", page_icon="🩺", layout="wide")
 st.title("🩺 ICD-10-CM Code Suggester")
@@ -130,8 +240,8 @@ with st.sidebar:
     st.markdown(
         "**Pipeline:** read (LLM) → search (BM25" + (" + embeddings" if USE_DENSE else "")
         + ") → choose (LLM, candidates only) → guardrails → guideline rules.\n\n"
-        "**Results on 20 unseen notes:** F1 0.92, 90% exact match, 0 safety errors, "
-        "0 invalid codes (an LLM alone produced 5 invalid codes).\n\n"
+        "**On 20 unseen notes:** F1 0.92, 90% exact match, 0 safety errors, "
+        "0 invalid codes. An LLM alone produced 5 invalid codes.\n\n"
         "Suggestions are for review by a certified coder. Synthetic notes only: "
         "**never paste real patient information.**"
     )
@@ -140,71 +250,80 @@ with st.sidebar:
         st.markdown(f"**New notes left today:** {quota_left()} / {DAILY_LIMIT}")
     else:
         st.warning("No API key configured: running in **rules only** mode (the baseline).")
-    st.markdown("[Code & full results on GitHub](https://github.com/rashmiaselvam/icd10-code-suggester)")
+    st.markdown(f"[Code & full results on GitHub]({GITHUB})")
 
-choice = st.selectbox("Try an example, or write your own below:", ["(write my own)", *EXAMPLES])
-default = EXAMPLES.get(choice, "")
-note = st.text_area("Clinical note", value=default, height=140, max_chars=MAX_CHARS,
-                    placeholder="e.g. 62 yo F, known HTN and T2DM. Presents with dysuria x 3 days, no fever. Suspected UTI.")
+tab_suggest, tab_results, tab_search = st.tabs(["🩺 Suggest codes", "📊 Results", "🔎 Search the codebook"])
 
-if "session_count" not in st.session_state:
-    st.session_state.session_count = 0
+# =========================== TAB 1: suggest codes ===========================
+with tab_suggest:
+    choice = st.selectbox("Try an example, or write your own below:", ["(write my own)", *EXAMPLES])
+    note = st.text_area(
+        "Clinical note", value=EXAMPLES.get(choice, ""), height=130, max_chars=MAX_CHARS,
+        placeholder="e.g. 62 yo F, known HTN and T2DM. Presents with dysuria x 3 days, no fever. Suspected UTI.",
+    )
+    compare = st.checkbox(
+        "Also show what the LLM says on its own (no codebook, no guardrails)",
+        value=False, disabled=suggester is None,
+        help="Runs one extra model call so you can compare it with the RAG answer.",
+    )
 
-if st.button("Suggest codes", type="primary", disabled=not note.strip()):
-    note = note.strip()
+    if "session_count" not in st.session_state:
+        st.session_state.session_count = 0
 
-    # ---------- rules-only mode (no key) ----------
-    if suggester is None:
-        out = rule_based_coder(note, bm25)
-        codes, _ = apply_guideline_rules(out["codes"])
-        st.subheader("Suggested codes (rules + search baseline)")
-        st.dataframe(pd.DataFrame([{"code": c, "description": codebook[c].description} for c in codes]),
+    if st.button("Suggest codes", type="primary", disabled=not note.strip()):
+        suggest_flow(note, compare)
+
+
+# =========================== TAB 2: results ===========================
+with tab_results:
+    st.subheader("How well does it work?")
+    st.markdown(
+        "Three approaches on the **same frozen exam of 20 notes the system had never seen**. "
+        "Model: `gpt-oss-120b`. Higher is better on the left, lower is better on the right."
+    )
+    c1, c2 = st.columns(2)
+    with c1:
+        st.markdown("**Accuracy**")
+        st.bar_chart(HEADLINE[["f1", "exact_match"]], stack=False, height=280)
+    with c2:
+        st.markdown("**Errors** (count)")
+        st.bar_chart(HEADLINE[["safety_errors", "invalid_codes"]], stack=False, height=280)
+
+    with st.expander("What the metrics mean"):
+        st.markdown(
+            "- **F1**: one score balancing *precision* (how much of what we suggested was right) and "
+            "*recall* (how much of what was right we found)\n"
+            "- **exact match**: share of notes where the code set was perfect\n"
+            "- **safety errors**: coding something the note rules out, e.g. a denied symptom, "
+            "a ruled-out disease, or a relative's condition\n"
+            "- **invalid codes**: codes that don't exist or can't be billed (hallucinations)\n"
+            "- **pool recall**: how often search put the right code in the candidate list"
+        )
+
+    st.markdown("**Held-out exam (20 unseen notes): every version, one fix at a time**")
+    st.dataframe(HELD_OUT, width="stretch")
+    st.markdown("**Development exam (46 notes)**. Used to design the fixes, so the last row is optimistic.")
+    st.dataframe(DEVELOPMENT, width="stretch")
+    st.caption(
+        "The perfect score on the development exam vs 0.92 on unseen notes is why the project keeps a "
+        f"frozen held-out test. Full error analysis: [results/RESULTS.md]({GITHUB}/blob/main/results/RESULTS.md)"
+    )
+
+# =========================== TAB 3: codebook search ===========================
+with tab_search:
+    st.subheader("Search the codebook")
+    st.markdown(
+        "This is the search step on its own: keyword search (BM25) over all 74,000+ billable codes, "
+        "with clinical shorthand expanded (HTN → hypertension). No AI involved, so it's free and instant."
+    )
+    q = st.text_input("Search for", value="HTN")
+    boost = st.checkbox(
+        "Exact-term boost (uses ICD-10-CM conventions: (brackets) are optional words, NOS = default code)",
+        value=True,
+        help="Untick to see plain BM25. For 'HTN' it ranks pulmonary hypertension above I10.",
+    )
+    if q.strip():
+        hits = bm25.search(q, 10, use_exact=boost)
+        st.dataframe(pd.DataFrame([{"rank": i + 1, "code": h.code, "description": h.description,
+                                    "score": round(h.score, 2)} for i, h in enumerate(hits)]),
                      hide_index=True, width="stretch")
-        st.dataframe(pd.DataFrame([{"mention": m.text, "status": m.status} for m in out["mentions"]]),
-                     hide_index=True)
-        st.stop()
-
-    # ---------- RAG mode: check the caps first ----------
-    free = is_cached(suggester, note)
-    if not free:
-        if st.session_state.session_count >= SESSION_LIMIT:
-            st.error(f"Session limit reached ({SESSION_LIMIT} new notes). The examples still work.")
-            st.stop()
-        if quota_left() <= 0:
-            st.error("Today's demo limit is used up. Try the examples (they're free), or come back tomorrow.")
-            st.stop()
-
-    with st.spinner("Reading the note, searching the codebook, choosing codes..."):
-        try:
-            out = suggester.rag(note)
-        except Exception as e:
-            st.error(f"The model call failed ({type(e).__name__}). Please try again in a minute.")
-            st.stop()
-    if not free:
-        spend_one()
-        st.session_state.session_count += 1
-
-    st.subheader("Suggested codes")
-    if out["suggestions"]:
-        df = pd.DataFrame(out["suggestions"])
-        df["flags"] = df["flags"].apply(lambda f: "; ".join(f))
-        st.dataframe(df[["code", "description", "evidence", "confidence", "rationale", "flags"]],
-                     hide_index=True, width="stretch")
-    else:
-        st.info("No codable conditions found.")
-
-    with st.expander("How it decided", expanded=False):
-        st.markdown("**1. What the LLM read in the note.** Only *current*, *history* and *family* items get coded.")
-        st.dataframe(pd.DataFrame(out["mentions"]), hide_index=True, width="stretch")
-        st.markdown(f"**2. Search** put **{len(out['candidates'])}** real, billable candidate codes on the table.")
-        st.markdown("**3. Guardrails** (real code? billable? from the candidates?)")
-        if out["rejected"]:
-            st.dataframe(pd.DataFrame(out["rejected"])[["code", "reason"]], hide_index=True)
-        else:
-            st.write("Nothing rejected: every pick passed.")
-        st.markdown("**4. Guideline rules** (e.g. hypertension + CKD → I12.x)")
-        if out.get("rule_changes"):
-            for ch in out["rule_changes"]:
-                st.write(f"Removed {ch['removed']} → added {ch['added'] or '-'}: {ch['reason']}")
-        else:
-            st.write("No changes needed.")
