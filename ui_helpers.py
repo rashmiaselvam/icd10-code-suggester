@@ -1,0 +1,103 @@
+"""Display helpers for the Streamlit demo: note highlighting and the saved evaluation results."""
+
+from __future__ import annotations
+
+import html
+import re
+
+import pandas as pd
+
+# status -> (label, background colour)
+STATUS_STYLE = {
+    "current":   ("coded: current",  "#c8f2d0"),
+    "history":   ("coded: history",  "#e3d7fb"),
+    "family":    ("coded: family",   "#cfe4fb"),
+    "negated":   ("not coded: negated",   "#fbd0d0"),
+    "uncertain": ("not coded: uncertain", "#fbe7b8"),
+}
+
+
+def legend_html() -> str:
+    chips = "".join(
+        f'<span style="background:{bg};padding:2px 8px;border-radius:6px;margin-right:6px;'
+        f'font-size:0.85em;color:#222">{label}</span>'
+        for label, bg in STATUS_STYLE.values()
+    )
+    return f'<div style="margin:4px 0 8px 0">{chips}</div>'
+
+
+def _find(note_lower: str, phrase: str, taken: list[tuple[int, int]]) -> tuple[int, int] | None:
+    """First occurrence of phrase (case-insensitive) that doesn't overlap an already-coloured span."""
+    phrase = (phrase or "").strip().lower()
+    if not phrase:
+        return None
+    for m in re.finditer(re.escape(phrase), note_lower):
+        s, e = m.span()
+        if all(e <= a or s >= b for a, b in taken):
+            return s, e
+    return None
+
+
+def highlight_note(note: str, mentions: list[dict]) -> str:
+    """Return the note as HTML, each mention coloured by its status.
+
+    Uses the LLM's evidence quote; falls back to the mention text if the quote
+    isn't found verbatim. Overlapping spans are skipped so the text stays readable.
+    """
+    low = note.lower()
+    spans: list[tuple[int, int, str, str]] = []
+    taken: list[tuple[int, int]] = []
+    for m in mentions:
+        status = m.get("status", "")
+        if status not in STATUS_STYLE:
+            continue
+        hit = _find(low, m.get("evidence", ""), taken) or _find(low, m.get("text", ""), taken)
+        if hit:
+            taken.append(hit)
+            spans.append((hit[0], hit[1], status, m.get("text", "")))
+    spans.sort()
+
+    out, pos = [], 0
+    for s, e, status, text in spans:
+        label, bg = STATUS_STYLE[status]
+        out.append(html.escape(note[pos:s]))
+        out.append(
+            f'<mark title="{html.escape(text)}: {label}" style="background:{bg};padding:1px 3px;'
+            f'border-radius:4px;color:#222">{html.escape(note[s:e])}</mark>'
+        )
+        pos = e
+    out.append(html.escape(note[pos:]))
+    return ('<div style="font-size:1.05em;line-height:1.9;padding:10px 12px;border:1px solid #ddd;'
+            'border-radius:8px">' + "".join(out) + "</div>")
+
+
+# ---- saved evaluation results (from results/RESULTS.md) -------------------------
+COLS = ["precision", "recall", "f1", "exact_match", "safety_errors", "invalid_codes", "pool_recall"]
+
+HELD_OUT = pd.DataFrame(
+    [
+        ["Rules + search", 0.488, 0.656, 0.560, 0.30, 6, 0, 0.875],
+        ["LLM only", 0.688, 0.688, 0.688, 0.50, 1, 5, 0.688],
+        ["RAG v1", 0.935, 0.906, 0.921, 0.85, 0, 0, 0.938],
+        ["RAG v1 + guideline rules", 0.935, 0.906, 0.921, 0.85, 0, 0, 0.938],
+        ["RAG + dense search", 0.909, 0.938, 0.923, 0.90, 0, 0, 0.969],
+        ["RAG v2 (dense + rules)", 0.909, 0.938, 0.923, 0.90, 0, 0, 0.969],
+    ],
+    columns=["approach", *COLS],
+).set_index("approach")
+
+DEVELOPMENT = pd.DataFrame(
+    [
+        ["Rules + search", 0.529, 0.743, 0.618, 0.283, 12, 0, 0.946],
+        ["LLM only", 0.732, 0.703, 0.717, 0.609, 6, 9, 0.703],
+        ["RAG v1", 0.945, 0.932, 0.939, 0.891, 3, 0, 0.973],
+        ["RAG v1 + guideline rules", 0.986, 0.973, 0.980, 0.957, 0, 0, 0.973],
+        ["RAG + dense search", 0.973, 0.973, 0.973, 0.957, 2, 0, 1.000],
+        ["RAG v2 (dense + rules)", 1.000, 1.000, 1.000, 1.000, 0, 0, 1.000],
+    ],
+    columns=["approach", *COLS],
+).set_index("approach")
+
+HEADLINE = HELD_OUT.loc[["Rules + search", "LLM only", "RAG v2 (dense + rules)"]].rename(
+    index={"RAG v2 (dense + rules)": "RAG (ours)"}
+)
