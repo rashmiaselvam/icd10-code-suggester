@@ -209,11 +209,14 @@ def suggest_flow(note: str, compare: bool):
             if raw_only:
                 rows = llm_only_rows(raw_only)
                 bad = sum(not r["ok"] for r in rows)
-                st.markdown(summary_html(
-                    f"{bad} of {len(rows)} codes not billable or not real" if bad
-                    else f"{len(rows)} codes, all real. Compare the choices with RAG", bad == 0),
-                    unsafe_allow_html=True)
-                st.markdown(llm_only_table_html(rows), unsafe_allow_html=True)
+                rag_set = set(out["codes"])
+                differ = sum(r["ok"] and r["code"] not in rag_set for r in rows)
+                parts = [f"{bad} of {len(rows)} codes not billable or not real" if bad
+                         else f"{len(rows)} codes, all exist in the codebook"]
+                if differ:
+                    parts.append(f"{differ} differ{'s' if differ == 1 else ''} from RAG")
+                st.markdown(summary_html(" · ".join(parts), bad == 0 and differ == 0), unsafe_allow_html=True)
+                st.markdown(llm_only_table_html(rows, rag_set), unsafe_allow_html=True)
             else:
                 st.info("No codes returned.")
     else:

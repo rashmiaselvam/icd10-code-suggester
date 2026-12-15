@@ -152,11 +152,13 @@ def rag_table_html(suggestions: list[dict]) -> str:
             + "".join(rows) + "</table>")
 
 
-def llm_only_table_html(rows: list[dict]) -> str:
+def llm_only_table_html(rows: list[dict], rag_codes: set[str] | None = None) -> str:
     out = []
     for r in rows:
         ok = r["ok"]
         verdict = _pill("✓ real, billable", "#d6f5dc", "#17663a") if ok else _pill("✗ " + r["problem"], "#fde2e2", "#9b1c1c")
+        if ok and rag_codes is not None and r["code"] not in rag_codes:
+            verdict += " " + _pill("≠ RAG", "#fff1c9", "#7a5a00")
         out.append(f'<tr><td class="code">{html.escape(r["code"])}</td>'
                    f'<td>{html.escape(r["description"])}</td><td>{verdict}</td></tr>')
     return ('<table class="codes"><tr><th>Code</th><th>Description</th><th>Codebook check</th></tr>'
