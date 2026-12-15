@@ -101,3 +101,62 @@ DEVELOPMENT = pd.DataFrame(
 HEADLINE = HELD_OUT.loc[["Rules + search", "LLM only", "RAG v2 (dense + rules)"]].rename(
     index={"RAG v2 (dense + rules)": "RAG (ours)"}
 )
+
+
+# ---- screenshot-friendly result tables --------------------------------------------
+PAGE_CSS = """
+<style>
+.block-container {max-width: 1180px; padding-top: 2.2rem; padding-bottom: 2rem;}
+.codes {width:100%; border-collapse:collapse; font-size:0.95rem; margin:4px 0 10px 0;}
+.codes th {text-align:left; font-weight:600; font-size:0.8rem; color:#666; text-transform:uppercase;
+           letter-spacing:.03em; border-bottom:2px solid #e5e5e5; padding:6px 8px;}
+.codes td {vertical-align:top; padding:7px 8px; border-bottom:1px solid #eee; line-height:1.35;}
+.codes td.code {font-family:ui-monospace,Menlo,Consolas,monospace; font-weight:700; white-space:nowrap;}
+.codes .ev {color:#555; font-style:italic;}
+.pill {display:inline-block; padding:1px 8px; border-radius:10px; font-size:0.78rem; font-weight:600;}
+.summary {font-size:0.92rem; padding:6px 10px; border-radius:8px; margin:2px 0 8px 0;}
+</style>
+"""
+
+CONF_STYLE = {"high": ("#d6f5dc", "#17663a"), "medium": ("#fff1c9", "#7a5a00"), "low": ("#fde2e2", "#9b1c1c")}
+
+
+def _pill(text: str, bg: str, fg: str) -> str:
+    return f'<span class="pill" style="background:{bg};color:{fg}">{html.escape(text)}</span>'
+
+
+def rag_table_html(suggestions: list[dict]) -> str:
+    rows = []
+    for s in suggestions:
+        conf = s.get("confidence", "medium")
+        bg, fg = CONF_STYLE.get(conf, CONF_STYLE["medium"])
+        ev = str(s.get("evidence") or "").strip().strip("\"'“”‘’").strip()
+        note = ""
+        if "set by guideline rule" in s.get("flags", []):
+            note = _pill("guideline rule", "#e8e3fb", "#4b2c91")
+        elif s.get("flags"):
+            note = _pill("review", "#fde2e2", "#9b1c1c")
+        rows.append(
+            f'<tr><td class="code">{html.escape(s["code"])}</td>'
+            f'<td>{html.escape(s.get("description", ""))}</td>'
+            f'<td class="ev">{html.escape(ev) if ev else "-"}</td>'
+            f'<td>{_pill(conf, bg, fg)} {note}</td></tr>'
+        )
+    return ('<table class="codes"><tr><th>Code</th><th>Description</th><th>Evidence</th><th>Confidence</th></tr>'
+            + "".join(rows) + "</table>")
+
+
+def llm_only_table_html(rows: list[dict]) -> str:
+    out = []
+    for r in rows:
+        ok = r["ok"]
+        verdict = _pill("✓ real, billable", "#d6f5dc", "#17663a") if ok else _pill("✗ " + r["problem"], "#fde2e2", "#9b1c1c")
+        out.append(f'<tr><td class="code">{html.escape(r["code"])}</td>'
+                   f'<td>{html.escape(r["description"])}</td><td>{verdict}</td></tr>')
+    return ('<table class="codes"><tr><th>Code</th><th>Description</th><th>Codebook check</th></tr>'
+            + "".join(out) + "</table>")
+
+
+def summary_html(text: str, good: bool) -> str:
+    bg, fg = ("#eaf7ee", "#17663a") if good else ("#fdecec", "#9b1c1c")
+    return f'<div class="summary" style="background:{bg};color:{fg}">{text}</div>'

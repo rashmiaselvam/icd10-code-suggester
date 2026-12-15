@@ -1,0 +1,12 @@
+# rebuilt automatically on first run
+data/codebook.json
+data/emb_*.npy
+data/llm_cache/
+# secrets
+.env
+.streamlit/secrets.toml
+# python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.pytest_cache/

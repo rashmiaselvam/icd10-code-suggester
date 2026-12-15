@@ -30,7 +30,10 @@ from icd_suggester.codebook import load_codebook  # noqa: E402
 from icd_suggester.guideline_rules import apply_guideline_rules  # noqa: E402
 from icd_suggester.pipeline import check_code  # noqa: E402
 from icd_suggester.retrieval import BM25Retriever  # noqa: E402
-from ui_helpers import DEVELOPMENT, HEADLINE, HELD_OUT, highlight_note, legend_html  # noqa: E402
+from ui_helpers import (  # noqa: E402
+    DEVELOPMENT, HEADLINE, HELD_OUT, PAGE_CSS, highlight_note, legend_html,
+    llm_only_table_html, rag_table_html, summary_html,
+)
 
 MAX_CHARS = 1500
 GITHUB = "https://github.com/rashmiaselvam/icd10-code-suggester"
@@ -118,16 +121,18 @@ def is_cached(suggester, note: str) -> bool:
     return suggester.llm._cache_path(EXTRACT_PROMPT.format(note=note)).exists()
 
 
-def llm_only_table(raw_codes: list[str]) -> pd.DataFrame:
+def llm_only_rows(raw_codes: list[str]) -> list[dict]:
     rows = []
     for c in raw_codes:
         problem = check_code(c)
-        rows.append({
-            "code": c,
-            "description": codebook[c].description if c in codebook else "-",
-            "check": "✅ real, billable" if problem is None else f"❌ {problem}",
-        })
-    return pd.DataFrame(rows)
+        if c in codebook:
+            desc = codebook[c].description
+        else:
+            import simple_icd_10_cm as cm
+            desc = cm.get_description(c) if cm.is_valid_item(c) else "(no such code exists)"
+        rows.append({"code": c, "description": desc, "ok": problem is None,
+                     "problem": (problem or "").replace(" (hallucinated)", "").replace(" (a category, not a leaf)", "")})
+    return rows
 
 
 def suggest_flow(note: str, compare: bool):
@@ -176,35 +181,45 @@ def suggest_flow(note: str, compare: bool):
     # 2. the codes
     def show_rag():
         if out["suggestions"]:
+            st.markdown(rag_table_html(out["suggestions"]), unsafe_allow_html=True)
             df = pd.DataFrame(out["suggestions"])
             df["flags"] = df["flags"].apply(lambda f: "; ".join(f))
-            st.dataframe(df[["code", "description", "evidence", "confidence", "rationale", "flags"]],
-                         hide_index=True, width="stretch")
             st.download_button("Download as CSV", df.to_csv(index=False), "suggested_codes.csv", "text/csv")
         else:
             st.info("No codable conditions found.")
 
+    n_rej = len(out["rejected"])
     if compare:
-        left, right = st.columns(2)
+        left, right = st.columns(2, gap="large")
         with left:
             st.subheader("RAG (ours)")
-            st.caption("Codes chosen only from search results, then checked by guardrails.")
+            st.caption("Chosen only from search results, then checked by guardrails and coding rules.")
+            st.markdown(summary_html(
+                f"{len(out['codes'])} codes, all real and billable"
+                + (f" · {n_rej} bad pick{'s' if n_rej != 1 else ''} blocked by guardrails" if n_rej else ""),
+                True), unsafe_allow_html=True)
             show_rag()
         with right:
             st.subheader("LLM only")
-            st.caption("Same model, no codebook, no guardrails. Every code checked against the official codebook.")
+            st.caption("Same model, no codebook, no guardrails.")
             if raw_only:
-                st.dataframe(llm_only_table(raw_only), hide_index=True, width="stretch")
-                bad = sum(check_code(c) is not None for c in raw_only)
-                if bad:
-                    st.error(f"{bad} of {len(raw_only)} codes would be rejected: not real or not billable.")
-                else:
-                    st.success("All codes are real and billable this time. Compare the choices with RAG.")
+                rows = llm_only_rows(raw_only)
+                bad = sum(not r["ok"] for r in rows)
+                st.markdown(summary_html(
+                    f"{bad} of {len(rows)} codes not billable or not real" if bad
+                    else f"{len(rows)} codes, all real. Compare the choices with RAG", bad == 0),
+                    unsafe_allow_html=True)
+                st.markdown(llm_only_table_html(rows), unsafe_allow_html=True)
             else:
                 st.info("No codes returned.")
     else:
         st.subheader("Suggested codes")
         show_rag()
+
+    if out["suggestions"]:
+        with st.expander("Why each code (rationale)"):
+            for x in out["suggestions"]:
+                st.markdown(f"**{x['code']}**: {x.get('rationale') or '-'}")
 
     # 3. the reasoning trail
     with st.expander("How it decided", expanded=False):
@@ -226,6 +241,7 @@ def suggest_flow(note: str, compare: bool):
 
 # ---- page ------------------------------------------------------------------------
 st.set_page_config(page_title="ICD-10-CM Code Suggester", page_icon="🩺", layout="wide")
+st.markdown(PAGE_CSS, unsafe_allow_html=True)
 st.title("🩺 ICD-10-CM Code Suggester")
 st.caption(
     "Paste a short outpatient note. The system reads it, searches 74,000+ billable codes, "
@@ -258,7 +274,7 @@ tab_suggest, tab_results, tab_search = st.tabs(["🩺 Suggest codes", "📊 Resu
 with tab_suggest:
     choice = st.selectbox("Try an example, or write your own below:", ["(write my own)", *EXAMPLES])
     note = st.text_area(
-        "Clinical note", value=EXAMPLES.get(choice, ""), height=130, max_chars=MAX_CHARS,
+        "Clinical note", value=EXAMPLES.get(choice, ""), height=90, max_chars=MAX_CHARS,
         placeholder="e.g. 62 yo F, known HTN and T2DM. Presents with dysuria x 3 days, no fever. Suspected UTI.",
     )
     compare = st.checkbox(

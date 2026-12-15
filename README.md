@@ -2,7 +2,7 @@
 
 Turns a free-text clinical note into suggested **ICD-10-CM diagnosis codes**, each with an evidence quote from the note. The design rule: the AI never invents a code, and a human coder stays in charge.
 
-**Live demo:** https://icd10-code-suggester.streamlit.app/ · **Results:** [results/RESULTS.md](results/RESULTS.md)
+**Live demo:** _add your Streamlit link here_ · **Results:** [results/RESULTS.md](results/RESULTS.md)
 
 > On 20 unseen notes: **F1 0.92, 90% exact match, 0 safety errors, 0 invalid codes**.
 > An LLM on its own produced 5 invalid codes on the same notes, and a rules + search baseline made 6 safety errors.
