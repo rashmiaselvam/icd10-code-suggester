@@ -23,7 +23,7 @@ def legend_html() -> str:
         f'font-size:0.85em;color:#222">{label}</span>'
         for label, bg in STATUS_STYLE.values()
     )
-    return f'<div style="margin:4px 0 8px 0">{chips}</div>'
+    return f'<span style="margin-left:6px">{chips}</span>'
 
 
 def _find(note_lower: str, phrase: str, taken: list[tuple[int, int]]) -> tuple[int, int] | None:
@@ -106,15 +106,21 @@ HEADLINE = HELD_OUT.loc[["Rules + search", "LLM only", "RAG v2 (dense + rules)"]
 # ---- screenshot-friendly result tables --------------------------------------------
 PAGE_CSS = """
 <style>
-.block-container {max-width: 1180px; padding-top: 2.2rem; padding-bottom: 2rem;}
-.codes {width:100%; border-collapse:collapse; font-size:0.95rem; margin:4px 0 10px 0;}
+.block-container {max-width: 1240px; padding-top: 3rem; padding-bottom: 2rem;}
+.hero h1 {font-size: 1.9rem; margin: 0 0 2px 0; padding: 0;}
+.hero p {color: #555; font-size: 0.98rem; margin: 0 0 4px 0;}
+h3 {margin-top: 0.4rem !important;}
+.codes {width:100%; border-collapse:collapse; font-size:1rem; margin:4px 0 10px 0;}
 .codes th {text-align:left; font-weight:600; font-size:0.8rem; color:#666; text-transform:uppercase;
            letter-spacing:.03em; border-bottom:2px solid #e5e5e5; padding:6px 8px;}
 .codes td {vertical-align:top; padding:7px 8px; border-bottom:1px solid #eee; line-height:1.35;}
 .codes td.code {font-family:ui-monospace,Menlo,Consolas,monospace; font-weight:700; white-space:nowrap;}
 .codes .ev {color:#555; font-style:italic;}
 .pill {display:inline-block; padding:1px 8px; border-radius:10px; font-size:0.78rem; font-weight:600;}
-.summary {font-size:0.92rem; padding:6px 10px; border-radius:8px; margin:2px 0 8px 0;}
+.summary {font-size:0.92rem; padding:5px 10px; border-radius:8px; margin:2px 0 6px 0;}
+.colhead {margin:6px 0 4px 0;}
+.colhead b {font-size:1.3rem;}
+.colhead span {color:#777; font-size:0.88rem; margin-left:8px;}
 </style>
 """
 
@@ -160,3 +166,7 @@ def llm_only_table_html(rows: list[dict]) -> str:
 def summary_html(text: str, good: bool) -> str:
     bg, fg = ("#eaf7ee", "#17663a") if good else ("#fdecec", "#9b1c1c")
     return f'<div class="summary" style="background:{bg};color:{fg}">{text}</div>'
+
+
+def col_head_html(title: str, sub: str) -> str:
+    return f'<div class="colhead"><b>{html.escape(title)}</b><span>{html.escape(sub)}</span></div>'

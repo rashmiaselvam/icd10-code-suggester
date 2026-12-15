@@ -32,7 +32,7 @@ from icd_suggester.pipeline import check_code  # noqa: E402
 from icd_suggester.retrieval import BM25Retriever  # noqa: E402
 from ui_helpers import (  # noqa: E402
     DEVELOPMENT, HEADLINE, HELD_OUT, PAGE_CSS, highlight_note, legend_html,
-    llm_only_table_html, rag_table_html, summary_html,
+    col_head_html, llm_only_table_html, rag_table_html, summary_html,
 )
 
 MAX_CHARS = 1500
@@ -174,8 +174,7 @@ def suggest_flow(note: str, compare: bool):
         st.session_state.session_count += 1
 
     # 1. the highlighted note
-    st.markdown("**How the AI read your note** (hover a highlight for details)")
-    st.markdown(legend_html(), unsafe_allow_html=True)
+    st.markdown("**How the AI read your note** " + legend_html(), unsafe_allow_html=True)
     st.markdown(highlight_note(note, out["mentions"]), unsafe_allow_html=True)
 
     # 2. the codes
@@ -192,16 +191,16 @@ def suggest_flow(note: str, compare: bool):
     if compare:
         left, right = st.columns(2, gap="large")
         with left:
-            st.subheader("RAG (ours)")
-            st.caption("Chosen only from search results, then checked by guardrails and coding rules.")
+            st.markdown(col_head_html("RAG (ours)", "picked only from search results, then checked"),
+                        unsafe_allow_html=True)
             st.markdown(summary_html(
                 f"{len(out['codes'])} codes, all real and billable"
                 + (f" · {n_rej} bad pick{'s' if n_rej != 1 else ''} blocked by guardrails" if n_rej else ""),
                 True), unsafe_allow_html=True)
             show_rag()
         with right:
-            st.subheader("LLM only")
-            st.caption("Same model, no codebook, no guardrails.")
+            st.markdown(col_head_html("LLM only", "same model, no codebook, no guardrails"),
+                        unsafe_allow_html=True)
             if raw_only:
                 rows = llm_only_rows(raw_only)
                 bad = sum(not r["ok"] for r in rows)
@@ -240,13 +239,14 @@ def suggest_flow(note: str, compare: bool):
 
 
 # ---- page ------------------------------------------------------------------------
-st.set_page_config(page_title="ICD-10-CM Code Suggester", page_icon="🩺", layout="wide")
+st.set_page_config(page_title="ICD-10-CM Code Suggester", page_icon="🩺", layout="wide",
+                   initial_sidebar_state="collapsed")
 st.markdown(PAGE_CSS, unsafe_allow_html=True)
-st.title("🩺 ICD-10-CM Code Suggester")
-st.caption(
-    "Paste a short outpatient note. The system reads it, searches 74,000+ billable codes, "
-    "and an LLM picks codes **only from the search results**. Guardrails reject anything that "
-    "isn't a real, billable, retrieved code, and every suggestion comes with an evidence quote."
+st.markdown(
+    '<div class="hero"><h1>🩺 ICD-10-CM Code Suggester</h1>'
+    '<p>Clinical note in, billing codes out. An LLM picks codes <b>only from 74,000+ real codes that search '
+    'retrieved</b>, guardrails reject anything invalid, and every code comes with an evidence quote.</p></div>',
+    unsafe_allow_html=True,
 )
 
 codebook, bm25, suggester = load_engine()
@@ -272,21 +272,26 @@ tab_suggest, tab_results, tab_search = st.tabs(["🩺 Suggest codes", "📊 Resu
 
 # =========================== TAB 1: suggest codes ===========================
 with tab_suggest:
-    choice = st.selectbox("Try an example, or write your own below:", ["(write my own)", *EXAMPLES])
-    note = st.text_area(
-        "Clinical note", value=EXAMPLES.get(choice, ""), height=90, max_chars=MAX_CHARS,
-        placeholder="e.g. 62 yo F, known HTN and T2DM. Presents with dysuria x 3 days, no fever. Suspected UTI.",
-    )
-    compare = st.checkbox(
-        "Also show what the LLM says on its own (no codebook, no guardrails)",
-        value=False, disabled=suggester is None,
-        help="Runs one extra model call so you can compare it with the RAG answer.",
-    )
+    left_in, right_in = st.columns([3, 1.25], gap="medium")
+    with right_in:
+        choice = st.selectbox("Example", ["(write my own)", *EXAMPLES], index=1)
+        compare = st.checkbox(
+            "Compare with LLM only",
+            value=suggester is not None, disabled=suggester is None,
+            help="Also ask the same model with no codebook and no guardrails (one extra call).",
+        )
+    with left_in:
+        note = st.text_area(
+            "Clinical note", value=EXAMPLES.get(choice, ""), height=96, max_chars=MAX_CHARS,
+            placeholder="e.g. 62 yo F, known HTN and T2DM. Presents with dysuria x 3 days, no fever. Suspected UTI.",
+        )
+    with right_in:
+        clicked = st.button("Suggest codes", type="primary", disabled=not note.strip(), width="stretch")
 
     if "session_count" not in st.session_state:
         st.session_state.session_count = 0
 
-    if st.button("Suggest codes", type="primary", disabled=not note.strip()):
+    if clicked:
         suggest_flow(note, compare)
 
 
