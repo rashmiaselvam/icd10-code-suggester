@@ -30,6 +30,11 @@ from icd_suggester.codebook import load_codebook  # noqa: E402
 from icd_suggester.guideline_rules import apply_guideline_rules  # noqa: E402
 from icd_suggester.pipeline import check_code  # noqa: E402
 from icd_suggester.retrieval import BM25Retriever  # noqa: E402
+import importlib  # noqa: E402
+
+import ui_helpers  # noqa: E402
+
+importlib.reload(ui_helpers)  # a hot redeploy can otherwise keep an older ui_helpers in memory
 from ui_helpers import (  # noqa: E402
     DEVELOPMENT, HEADLINE, HELD_OUT, PAGE_CSS, highlight_note, legend_html,
     col_head_html, llm_only_table_html, rag_table_html, summary_html,
