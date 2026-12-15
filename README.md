@@ -2,7 +2,7 @@
 
 Turns a free-text clinical note into suggested **ICD-10-CM diagnosis codes**, each with an evidence quote from the note. The design rule: the AI never invents a code, and a human coder stays in charge.
 
-**Live demo:** _add your Streamlit link here_ · **Results:** [results/RESULTS.md](results/RESULTS.md)
+**Live demo:** [icd10-code-suggester.streamlit.app](https://icd10-code-suggester.streamlit.app/) · **Results:** [results/RESULTS.md](results/RESULTS.md)
 
 > On 20 unseen notes: **F1 0.92, 90% exact match, 0 safety errors, 0 invalid codes**.
 > An LLM on its own produced 5 invalid codes on the same notes, and a rules + search baseline made 6 safety errors.
@@ -75,6 +75,7 @@ Full tables, metrics and error analysis: **[results/RESULTS.md](results/RESULTS.
 
 - **Synthetic, short notes** (66 in total), written by the author. Gold codes were not reviewed by a certified coder. Real notes are longer and messier.
 - **Small test sets:** one code flipping moves held-out recall by about 3%.
+- **Post-evaluation change:** a diabetes + CKD guideline rule (E11.9 → E11.22) was added after demo testing and is not reflected in the published scores yet.
 - **Scope:** outpatient diagnosis codes only. No procedure codes, sequencing, external-cause codes, or medication-use Z codes.
 - **Model hosting:** the same model on different hosts can give slightly different answers. Runs are cached for reproducibility.
 - **Privacy:** cloud LLM APIs must not receive real patient data without an appropriate agreement (HIPAA BAA). Use the local Ollama setup for that.

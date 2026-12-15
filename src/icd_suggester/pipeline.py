@@ -60,7 +60,6 @@ def _squash(s: str) -> str:
     return re.sub(r"\s+", " ", s.lower()).strip()
 
 
-
 def evidence_in_note(evidence: str, note: str) -> bool:
     """Models sometimes wrap the quote in quotation marks or add a full stop. Strip those first."""
     ev = str(evidence or "").strip().strip("\"'“”‘’").strip().rstrip(".")
@@ -180,12 +179,16 @@ class Suggester:
                 by_code = {x["code"]: x for x in result["suggestions"]}
                 for ch in changes:
                     if ch["added"] and ch["added"] not in by_code:
+                        replaced = [by_code[c] for c in ch["removed"] if c in by_code]
                         by_code[ch["added"]] = {
                             "code": ch["added"],
                             "description": self.codebook[ch["added"]].description,
                             "condition": ", ".join(ch["removed"]) or "",
-                            "evidence": "", "confidence": "high",
-                            "rationale": ch["reason"], "flags": ["set by guideline rule"],
+                            # keep the evidence of the code(s) the rule replaced
+                            "evidence": " / ".join(x["evidence"] for x in replaced if x.get("evidence")),
+                            "confidence": "high",
+                            "rationale": f"{ch['reason']} (replaced {', '.join(ch['removed'])})",
+                            "flags": ["set by guideline rule"],
                         }
                 result["codes"] = fixed
                 result["suggestions"] = [by_code[c] for c in fixed]

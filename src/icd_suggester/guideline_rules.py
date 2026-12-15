@@ -56,6 +56,13 @@ def apply_guideline_rules(codes: list[str]) -> tuple[list[str], list[dict]]:
         elif hf:
             replace(HYPERTENSIVE, "I11.0", "Hypertension + heart failure -> I11.0")
 
+    # --- diabetes + CKD: guideline presumes the link -> combination code --------
+    if s & (CKD_EARLY | CKD_LATE):
+        for dm in ("E10", "E11"):
+            plain, combo = f"{dm}.9", f"{dm}.22"
+            if plain in s and combo not in s:
+                replace({plain}, combo, f"Diabetes + CKD -> {combo} (guideline presumes the link)")
+
     # --- diabetes: 'without complications' contradicts any complication code ----
     for dm in ("E10", "E11", "E13"):
         plain = f"{dm}.9"
